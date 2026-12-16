@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3 — 2026-12-16
+
+- Fall back to encrypted CONNECT tunnels for subsequent Android connections after a client rejects the proxy certificate. The fallback applies only to the affected host and port for the lifetime of the Android listener. Tunnel contents remain encrypted.
+
 ## 1.2.2 — 2026-11-19
 
 - Guide first-time desktop capture with two steps: install and trust the CA, then start capture with automatic system proxy setup.

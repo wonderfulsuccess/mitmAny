@@ -408,7 +408,7 @@ func (a *attacker) httpsTlsDial(ctx context.Context, cconn net.Conn, conn net.Co
 	})
 	go func() {
 		if err := clientTlsConn.HandshakeContext(ctx); err != nil {
-			errChan1 <- err
+			errChan1 <- &ClientHandshakeError{err}
 			return
 		}
 		close(clientHandshakeDoneChan)
@@ -482,7 +482,7 @@ func (a *attacker) httpsLazyAttack(ctx context.Context, cconn net.Conn, req *htt
 		},
 	})
 	if err := clientTlsConn.HandshakeContext(ctx); err != nil {
-		a.reportConnectError(connCtx, req.Host, err)
+		a.reportConnectError(connCtx, req.Host, &ClientHandshakeError{err})
 		cconn.Close()
 		log.Error(err)
 		return
@@ -795,3 +795,9 @@ func (a *attacker) reportConnectError(connCtx *ConnContext, host string, err err
 		addon.HTTPConnectError(f, err)
 	}
 }
+
+// ClientHandshakeError distinguishes downstream TLS failures from upstream alerts.
+type ClientHandshakeError struct{ Err error }
+
+func (e *ClientHandshakeError) Error() string { return e.Err.Error() }
+func (e *ClientHandshakeError) Unwrap() error { return e.Err }
