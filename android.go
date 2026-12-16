@@ -73,7 +73,9 @@ func (a *App) setAndroidListeningLocked(enabled bool) (AndroidState, error) {
 		return a.androidStateLocked(), err
 	}
 	engine.SetUpstreamProxy(func(*http.Request) (*url.URL, error) { return nil, nil })
-	engine.SetShouldInterceptRule(func(*http.Request) bool { return true })
+	fallback := &androidTLSFallback{}
+	engine.SetShouldInterceptRule(fallback.intercept)
+	engine.AddAddon(fallback)
 	engine.AddAddon(proxy.NewUpstreamCertAddon(true))
 	engine.AddAddon(a.observer)
 	a.mobileEngine = engine
