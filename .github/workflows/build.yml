@@ -21,6 +21,8 @@ jobs:
       - run: go install github.com/zricethezav/gitleaks/v8@v8.24.3
       - run: gitleaks git --redact --log-opts="--all" .
   build:
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -54,8 +56,20 @@ jobs:
         run: wails build -clean -platform darwin/universal -trimpath
       - if: runner.os == 'Windows'
         run: wails build -clean -platform windows/amd64 -trimpath
+      - name: Identify release candidates
+        id: publish
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: bash
+        run: |
+          tag="v$(node -p "require('./wails.json').info.productVersion")"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            [[ -s "docs/releases/$tag.md" ]] || exit 0
+            existing=$(git ls-remote --refs origin "refs/tags/$tag")
+            [[ -z "$existing" ]] || exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Sign and notarize macOS release if configured
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        if: runner.os == 'macOS' && steps.publish.outputs.tag != ''
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -65,7 +79,7 @@ jobs:
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: bash scripts/sign-macos.sh build/bin/mitmAny.app build/notices/SIGNING.txt
       - name: Sign Windows release if configured
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        if: runner.os == 'Windows' && steps.publish.outputs.tag != ''
         env:
           WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
@@ -101,7 +115,7 @@ jobs:
           path: build/artifacts/*
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    if: needs.build.outputs.tag != ''
     needs: [build, secrets]
     runs-on: ubuntu-latest
     permissions:
@@ -113,12 +127,18 @@ jobs:
           pattern: mitmAny-*
           path: release
           merge-multiple: true
-      - name: Create draft with checksums and signing status
+      - name: Publish release with checksums and signing status
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
         shell: bash
         run: |
+          version=${RELEASE_TAG#v}
+          test -s "release/mitmAny-$version-macos-universal.zip"
+          test -s "release/mitmAny-$version-windows-amd64.zip"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            git push origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
+          fi
           (cd release && sha256sum *.zip > SHA256SUMS.txt)
           if [ -f "docs/releases/$RELEASE_TAG.md" ]; then
             cat "docs/releases/$RELEASE_TAG.md" > release-notes.md
@@ -127,4 +147,4 @@ jobs:
           fi
           printf '\nBuild signing status:\n\n' >> release-notes.md
           cat release/SIGNING-*.txt >> release-notes.md
-          gh release create "$RELEASE_TAG" release/* --verify-tag --draft --title "mitmAny $RELEASE_TAG" --notes-file release-notes.md
+          gh release create "$RELEASE_TAG" release/* --verify-tag --title "mitmAny $RELEASE_TAG" --notes-file release-notes.md
